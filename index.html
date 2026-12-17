@@ -9,10 +9,136 @@
         <title>Keep your bits inside the buffer!</title>
         <script src="puke.js"></script>
         <script>
-            let p;
+            let p, h;
             
             window.onresize = function() {
                 p.resize();
+                h?.resize();
+            }
+
+            function hyper(list) {
+                const PHI = (1 + Math.sqrt(5)) / 2;
+                const SIL = 1 + Math.sqrt(2);
+                const HPI = Math.PI / 2;
+
+                const stage = document.createElement("div");
+                stage.className = "stage";
+                const rail = document.createElement("div");
+                rail.className = "rail";
+
+                const rows = [];
+                for(const li of [...list.children]) {
+                    if(li.id === "samples") {
+                        for(const el of li.querySelectorAll("h3, li")) {
+                            el.classList.add("row");
+                            rows.push({el, a: 0, b: 0, h: 0, s: 1, hidden: false});
+                        }
+                    } else {
+                        const groups = [[]];
+                        for(const node of [...li.childNodes]) {
+                            if(node.nodeName === "BR") {
+                                groups.push([]);
+                                node.remove();
+                            } else {
+                                groups[groups.length - 1].push(node);
+                            }
+                        }
+                        for(const nodes of groups) {
+                            const row = document.createElement("span");
+                            row.className = "row";
+                            for(const node of nodes) {
+                                row.appendChild(node);
+                            }
+                            li.appendChild(row);
+                            rows.push({el: row, a: 0, b: 0, h: 0, s: 1, hidden: false});
+                        }
+                    }
+                    stage.appendChild(li);
+                }
+                list.appendChild(stage);
+                list.appendChild(rail);
+
+                let V = 0, WF = 0, WW = 0, L = 0, max = 0;
+
+                // Secant depth z = sec(theta) split at its vertex & widened with a golden tangent face:
+                // theta = atan((pi/2)*t/h), y = (h/(pi/2))*theta, scale = cos^2(theta), opacity = cos(theta) = 1/sec(theta)
+                const bend = (t, h) => h > 0 ? (h / HPI) * Math.atan(HPI * t / h) : 0;
+
+                const render = () => {
+                    const s = Math.min(max, Math.max(0, list.scrollTop));
+                    const b = Math.max(0, max - s);
+                    const k = SIL * WW;
+                    const fa = s / (k + s);
+                    const fb = b / (k + b);
+                    const ht = (fa + fb > 0) ? WW * fa / (fa + fb) : 0;
+                    const hb = WW - ht;
+                    const s0 = max > 0 ? Math.max(0, L - WF) * (s / max) : 0;
+
+                    const map = (x) => {
+                        if(x < s0) return ht - bend(s0 - x, ht);
+                        if(x > s0 + WF) return ht + WF + bend(x - s0 - WF, hb);
+                        return ht + (x - s0);
+                    };
+
+                    for(const r of rows) {
+                        if(r.hidden) continue;
+                        const y0 = map(r.a);
+                        const y1 = map(r.b);
+                        const sc = (y1 - y0) / r.h;
+                        const y = (y0 + y1) / 2 - r.h / 2;
+                        r.s = sc;
+                        r.el.style.transform = sc >= 0.9999
+                            ? `translate3d(0,${y.toFixed(2)}px,0)`
+                            : `translate3d(0,${y.toFixed(2)}px,0) scale(${sc.toFixed(4)})`;
+                        r.el.style.opacity = sc >= 0.9999 ? "" : Math.sqrt(sc).toFixed(3);
+                    }
+                };
+
+                const resize = () => {
+                    const saved = list.scrollTop;
+                    stage.classList.remove("abs");
+                    rail.style.height = "0px";
+                    for(const r of rows) {
+                        r.el.style.transform = "";
+                        r.el.style.opacity = "";
+                    }
+                    V = list.clientHeight;
+                    WF = V / PHI;
+                    WW = V - WF;
+                    const base = stage.getBoundingClientRect().top;
+                    let end = 0;
+                    for(const r of rows) {
+                        r.hidden = !!r.el.closest(".nodisplay");
+                        if(r.hidden) continue;
+                        const rect = r.el.getBoundingClientRect();
+                        r.a = rect.top - base;
+                        r.b = rect.bottom - base;
+                        r.h = Math.max(1, r.b - r.a);
+                        if(r.b > end) end = r.b;
+                    }
+                    L = end;
+                    stage.classList.add("abs");
+                    rail.style.height = `${Math.max(0, Math.ceil(L - WF))}px`;
+                    max = Math.max(0, list.scrollHeight - V);
+                    list.scrollTop = Math.min(saved, max);
+                    render();
+                };
+
+                // Synchronous render on vsync-aligned scroll + compositor-pinned sticky stage = zero rubberbanding
+                list.addEventListener("scroll", render, {passive: true});
+                list.addEventListener("click", (e) => {
+                    const el = e.target.closest?.(".row");
+                    const r = rows.find((x) => x.el === el);
+                    if(r && !r.hidden && r.s < 0.85 && L > WF) {
+                        e.preventDefault();
+                        const target = Math.max(0, Math.min(L - WF, (r.a + r.b - WF) / 2));
+                        list.scrollTo({top: max * (target / (L - WF)), behavior: "smooth"});
+                    }
+                });
+
+                list.classList.add("hyper");
+                resize();
+                return {resize, render, scrollToBottom: () => list.scrollTo({top: max, behavior: "smooth"})};
             }
             
             window.onload = function(e) {
@@ -58,51 +184,12 @@
 
                 const reposq = ownerrepo.map(([owner, repo]) => encodeURIComponent(`repo:${owner}/${repo}`)).join("+");
 
-                // A pull request's date arrives with the search rather than with
-                // the markup, so the order is applied once it answers. Ordering
-                // by hand instead means every addition guesses its own place
-                // against dates nothing on the page knows yet.
-                const ghCreated = (a) => Number(a.dataset.ghCreated ?? 0);
-                const sortContributions = () => {
-                    const list = document.getElementById("contributions");
-                    const items = [...list.getElementsByClassName("gh-contribution")];
-
-                    // Within one repository, its most recent pull request first.
-                    // The anchors keep their places and exchange contents, so
-                    // the separators between them are left alone.
-                    for(const item of items) {
-                        const links = [...item.getElementsByClassName("gh-pr-created-at")];
-                        const order = links
-                            .map((a) => ({html: a.innerHTML, href: a.href, pr: a.dataset.ghPr, created: a.dataset.ghCreated}))
-                            .sort((x, y) => Number(y.created ?? 0) - Number(x.created ?? 0));
-                        links.forEach((a, i) => {
-                            a.innerHTML = order[i].html;
-                            a.href = order[i].href;
-                            a.dataset.ghPr = order[i].pr;
-                            if(order[i].created === undefined) {
-                                delete a.dataset.ghCreated;
-                            } else {
-                                a.dataset.ghCreated = order[i].created;
-                            }
-                        });
-                    }
-
-                    // Repositories by their most recent pull request. Anything
-                    // in the list that is not a contribution stays behind them,
-                    // which is where the trailing links live.
-                    const newest = (item) => Math.max(0, ...[...item.getElementsByClassName("gh-pr-created-at")].map(ghCreated));
-                    const tail = list.querySelector("li:not(.gh-contribution)");
-                    for(const item of items.sort((x, y) => newest(y) - newest(x))) {
-                        list.insertBefore(item, tail);
-                    }
-                };
-
                 // fork:true so forked repos (which the repo search omits by default) return their counts too
                 fetch(`https://api.github.com/search/repositories?q=${reposq}+fork:true&per_page=100`, {method: "GET"})
                     .then((response) => response.json())
                     .then((repositories) => {
-                        for(const item of repositories.items) {
-                            for(const pr in contributions[item.owner.login][item.name]) {
+                        for(const item of repositories.items ?? []) {
+                            for(const pr in contributions[item.owner.login]?.[item.name] ?? {}) {
                                 for(const {rfs, rss} of contributions[item.owner.login][item.name][pr]) {
                                     for(const fs of rfs) {
                                         fs.innerHTML = `${item["forks_count"]} &#128305;`;
@@ -113,29 +200,35 @@
                                 }
                             }
                         }
+                        h?.resize();
                     });
                 
                 fetch(`https://api.github.com/search/issues?q=author:MayCXC+-user:MayCXC+is:pr+is:merged+${reposq}&per_page=100`, {method: "GET"})
                     .then((response) => response.json())
                     .then((issues) => {
-                        for(const item of issues.items) {
+                        for(const item of issues.items ?? []) {
                             const [owner, repo] = item["repository_url"].split("/").slice(-2);
                             for(const {pcas} of contributions[owner]?.[repo]?.[item.number] ?? []) {
                                 for(const pca of pcas) {
-                                    const created = Date.parse(item["created_at"]);
-                                    const ppca = new Date(created).toLocaleString(undefined, {year: "numeric", month: "short", day: "numeric"});
+                                    const ppca = new Date(Date.parse(item["created_at"])).toLocaleString(undefined, {year: "numeric", month: "short", day: "numeric"});
                                     pca.innerHTML = `PR #${item.number} (${ppca} &#128197;)`;
-                                    pca.dataset.ghCreated = created;
                                 }
                             }
                         }
-                        sortContributions();
+                        h?.resize();
                     });
 
                 const school = document.getElementById("school");
                 const samples = document.getElementById("samples");
-                school.onclick = () => samples.parentElement.classList.toggle("nodisplay") && false;
+                school.onclick = () => {
+                    const shown = !samples.classList.toggle("nodisplay");
+                    h?.resize();
+                    if(shown) h?.scrollToBottom();
+                    return false;
+                };
                 school.parentElement.classList.remove("nodisplay");
+
+                h = hyper(document.getElementById("contributions"));
             }
         </script>
         <style>
@@ -166,6 +259,53 @@
             }
             ul {
                 margin-top: 0;
+            }
+            #contributions {
+                height: clamp(11.09em, calc(100vh - 22em), 29.034em);
+                flex: 0 0 auto;
+                padding-top: 1.5em;
+                padding-bottom: 1.5em;
+                overflow-y: auto;
+                overflow-x: hidden;
+                overscroll-behavior-y: none;
+                scrollbar-width: none;
+                list-style: none;
+                position: relative;
+                -webkit-mask-image: linear-gradient(to bottom, transparent, black 12%, black 88%, transparent);
+                mask-image: linear-gradient(to bottom, transparent, black 12%, black 88%, transparent);
+            }
+            #contributions::-webkit-scrollbar {
+                display: none;
+            }
+            #contributions.hyper {
+                padding-top: 0;
+                padding-bottom: 0;
+                -webkit-mask-image: none;
+                mask-image: none;
+            }
+            #contributions h3, #contributions ul {
+                mix-blend-mode: normal;
+            }
+            #contributions .stage.abs {
+                position: sticky;
+                top: 0;
+                height: 100%;
+                overflow: visible;
+            }
+            #contributions .rail {
+                pointer-events: none;
+            }
+            #contributions .row {
+                display: block;
+                transform-origin: center center;
+            }
+            #contributions .stage.abs .row {
+                position: absolute;
+                top: 0;
+                left: 0;
+                right: 0;
+                margin: 0;
+                will-change: transform, opacity;
             }
             li {
                 margin-left: .125em;
@@ -220,6 +360,138 @@
         </ul>
         <h3>Contributions:</h3>
         <ul id="contributions">
+            <li class="gh-contribution" data-gh-owner="NousResearch" data-gh-repo="proof-finder">
+                <a href="https://github.com/NousResearch">NousResearch</a> /
+                <a href="https://github.com/NousResearch/proof-finder">proof-finder</a>
+               (<a href="https://github.com/NousResearch/proof-finder/forks?include=active%2Carchived%2Cinactive%2Cnetwork&page=1&period=&sort_by=last_updated" class="gh-repo-forks">? &#128305;</a>,
+                <a href="https://github.com/NousResearch/proof-finder/stargazers" class="gh-repo-stars">? &#11088;</a>):
+                <br>
+                <a href="https://github.com/NousResearch/proof-finder/pull/9" class="gh-pr-created-at" data-gh-pr="9">PR #9 (? &#128197;)</a>
+                <br>
+                <a href="https://github.com/NousResearch/proof-finder/pull/8" class="gh-pr-created-at" data-gh-pr="8">PR #8 (? &#128197;)</a>
+            </li>
+            <li class="gh-contribution" data-gh-owner="vicajilau" data-gh-repo="flutter_file_picker">
+                <a href="https://github.com/vicajilau">vicajilau</a> /
+                <a href="https://github.com/vicajilau/flutter_file_picker">flutter_file_picker</a>
+               (<a href="https://github.com/vicajilau/flutter_file_picker/forks?include=active%2Carchived%2Cinactive%2Cnetwork&page=1&period=&sort_by=last_updated" class="gh-repo-forks">? &#128305;</a>,
+                <a href="https://github.com/vicajilau/flutter_file_picker/stargazers" class="gh-repo-stars">? &#11088;</a>):
+                <br>
+                <a href="https://github.com/vicajilau/flutter_file_picker/pull/2382" class="gh-pr-created-at" data-gh-pr="2382">PR #2382 (? &#128197;)</a>
+            </li>
+            <li class="gh-contribution" data-gh-owner="espressif" data-gh-repo="esp-insights">
+                <a href="https://github.com/espressif">espressif</a> /
+                <a href="https://github.com/espressif/esp-insights">esp-insights</a>
+               (<a href="https://github.com/espressif/esp-insights/forks?include=active%2Carchived%2Cinactive%2Cnetwork&page=1&period=&sort_by=last_updated" class="gh-repo-forks">? &#128305;</a>,
+                <a href="https://github.com/espressif/esp-insights/stargazers" class="gh-repo-stars">? &#11088;</a>):
+                <br>
+                <a href="https://github.com/espressif/esp-insights/pull/69" class="gh-pr-created-at" data-gh-pr="69">PR #69 (? &#128197;)</a>
+                <br>
+                <a href="https://github.com/espressif/esp-insights/pull/67" class="gh-pr-created-at" data-gh-pr="67">PR #67 (? &#128197;)</a>
+            </li>
+            <li class="gh-contribution" data-gh-owner="ahpio" data-gh-repo="ahpd">
+                <a href="https://github.com/ahpio">ahpio</a> /
+                <a href="https://github.com/ahpio/ahpd">ahpd</a>
+               (<a href="https://github.com/ahpio/ahpd/forks?include=active%2Carchived%2Cinactive%2Cnetwork&page=1&period=&sort_by=last_updated" class="gh-repo-forks">? &#128305;</a>,
+                <a href="https://github.com/ahpio/ahpd/stargazers" class="gh-repo-stars">? &#11088;</a>):
+                <br>
+                <a href="https://github.com/ahpio/ahpd/pull/692" class="gh-pr-created-at" data-gh-pr="692">PR #692 (? &#128197;)</a>
+                <br>
+                <a href="https://github.com/ahpio/ahpd/pull/691" class="gh-pr-created-at" data-gh-pr="691">PR #691 (? &#128197;)</a>
+            </li>
+            <li class="gh-contribution" data-gh-owner="zephyrproject-rtos" data-gh-repo="zephyr">
+                <a href="https://github.com/zephyrproject-rtos">zephyrproject-rtos</a> /
+                <a href="https://github.com/zephyrproject-rtos/zephyr">zephyr</a>
+               (<a href="https://github.com/zephyrproject-rtos/zephyr/forks?include=active%2Carchived%2Cinactive%2Cnetwork&page=1&period=&sort_by=last_updated" class="gh-repo-forks">? &#128305;</a>,
+                <a href="https://github.com/zephyrproject-rtos/zephyr/stargazers" class="gh-repo-stars">? &#11088;</a>):
+                <br>
+                <a href="https://github.com/zephyrproject-rtos/zephyr/pull/127447" class="gh-pr-created-at" data-gh-pr="127447">PR #127447 (? &#128197;)</a>
+            </li>
+            <li class="gh-contribution" data-gh-owner="emqx" data-gh-repo="emqtt">
+                <a href="https://github.com/emqx">emqx</a> /
+                <a href="https://github.com/emqx/emqtt">emqtt</a>
+               (<a href="https://github.com/emqx/emqtt/forks?include=active%2Carchived%2Cinactive%2Cnetwork&page=1&period=&sort_by=last_updated" class="gh-repo-forks">? &#128305;</a>,
+                <a href="https://github.com/emqx/emqtt/stargazers" class="gh-repo-stars">? &#11088;</a>):
+                <br>
+                <a href="https://github.com/emqx/emqtt/pull/320" class="gh-pr-created-at" data-gh-pr="320">PR #320 (? &#128197;)</a>
+            </li>
+            <li class="gh-contribution" data-gh-owner="lasp-lang" data-gh-repo="partisan">
+                <a href="https://github.com/lasp-lang">lasp-lang</a> /
+                <a href="https://github.com/lasp-lang/partisan">partisan</a>
+               (<a href="https://github.com/lasp-lang/partisan/forks?include=active%2Carchived%2Cinactive%2Cnetwork&page=1&period=&sort_by=last_updated" class="gh-repo-forks">? &#128305;</a>,
+                <a href="https://github.com/lasp-lang/partisan/stargazers" class="gh-repo-stars">? &#11088;</a>):
+                <br>
+                <a href="https://github.com/lasp-lang/partisan/pull/273" class="gh-pr-created-at" data-gh-pr="273">PR #273 (? &#128197;)</a>
+            </li>
+            <li class="gh-contribution" data-gh-owner="NixOS" data-gh-repo="nixpkgs">
+                <a href="https://github.com/NixOS">NixOS</a> /
+                <a href="https://github.com/NixOS/nixpkgs">nixpkgs</a>
+               (<a href="https://github.com/NixOS/nixpkgs/forks?include=active%2Carchived%2Cinactive%2Cnetwork&page=1&period=&sort_by=last_updated" class="gh-repo-forks">? &#128305;</a>,
+                <a href="https://github.com/NixOS/nixpkgs/stargazers" class="gh-repo-stars">? &#11088;</a>):
+                <br>
+                <a href="https://github.com/NixOS/nixpkgs/pull/585472" class="gh-pr-created-at" data-gh-pr="585472">PR #585472 (? &#128197;)</a>
+            </li>
+            <li class="gh-contribution" data-gh-owner="ash-project" data-gh-repo="ash">
+                <a href="https://github.com/ash-project">ash-project</a> /
+                <a href="https://github.com/ash-project/ash">ash</a>
+               (<a href="https://github.com/ash-project/ash/forks?include=active%2Carchived%2Cinactive%2Cnetwork&page=1&period=&sort_by=last_updated" class="gh-repo-forks">? &#128305;</a>,
+                <a href="https://github.com/ash-project/ash/stargazers" class="gh-repo-stars">? &#11088;</a>):
+                <br>
+                <a href="https://github.com/ash-project/ash/pull/3086" class="gh-pr-created-at" data-gh-pr="3086">PR #3086 (? &#128197;)</a>
+                <br>
+                <a href="https://github.com/ash-project/ash/pull/3084" class="gh-pr-created-at" data-gh-pr="3084">PR #3084 (? &#128197;)</a>
+                <br>
+                <a href="https://github.com/ash-project/ash/pull/3083" class="gh-pr-created-at" data-gh-pr="3083">PR #3083 (? &#128197;)</a>
+            </li>
+            <li class="gh-contribution" data-gh-owner="skrabe" data-gh-repo="tweakcc-fixed">
+                <a href="https://github.com/skrabe">skrabe</a> /
+                <a href="https://github.com/skrabe/tweakcc-fixed">tweakcc-fixed</a>
+               (<a href="https://github.com/skrabe/tweakcc-fixed/forks?include=active%2Carchived%2Cinactive%2Cnetwork&page=1&period=&sort_by=last_updated" class="gh-repo-forks">? &#128305;</a>,
+                <a href="https://github.com/skrabe/tweakcc-fixed/stargazers" class="gh-repo-stars">? &#11088;</a>):
+                <br>
+                <a href="https://github.com/skrabe/tweakcc-fixed/pull/47" class="gh-pr-created-at" data-gh-pr="47">PR #47 (? &#128197;)</a>
+                <br>
+                <a href="https://github.com/skrabe/tweakcc-fixed/pull/46" class="gh-pr-created-at" data-gh-pr="46">PR #46 (? &#128197;)</a>
+                <br>
+                <a href="https://github.com/skrabe/tweakcc-fixed/pull/45" class="gh-pr-created-at" data-gh-pr="45">PR #45 (? &#128197;)</a>
+                <br>
+                <a href="https://github.com/skrabe/tweakcc-fixed/pull/40" class="gh-pr-created-at" data-gh-pr="40">PR #40 (? &#128197;)</a>
+                <br>
+                <a href="https://github.com/skrabe/tweakcc-fixed/pull/31" class="gh-pr-created-at" data-gh-pr="31">PR #31 (? &#128197;)</a>
+            </li>
+            <li class="gh-contribution" data-gh-owner="MadAppGang" data-gh-repo="claudish">
+                <a href="https://github.com/MadAppGang">MadAppGang</a> /
+                <a href="https://github.com/MadAppGang/claudish">claudish</a>
+               (<a href="https://github.com/MadAppGang/claudish/forks?include=active%2Carchived%2Cinactive%2Cnetwork&page=1&period=&sort_by=last_updated" class="gh-repo-forks">? &#128305;</a>,
+                <a href="https://github.com/MadAppGang/claudish/stargazers" class="gh-repo-stars">? &#11088;</a>):
+                <br>
+                <a href="https://github.com/MadAppGang/claudish/pull/282" class="gh-pr-created-at" data-gh-pr="282">PR #282 (? &#128197;)</a>
+                <br>
+                <a href="https://github.com/MadAppGang/claudish/pull/281" class="gh-pr-created-at" data-gh-pr="281">PR #281 (? &#128197;)</a>
+                <br>
+                <a href="https://github.com/MadAppGang/claudish/pull/267" class="gh-pr-created-at" data-gh-pr="267">PR #267 (? &#128197;)</a>
+                <br>
+                <a href="https://github.com/MadAppGang/claudish/pull/256" class="gh-pr-created-at" data-gh-pr="256">PR #256 (? &#128197;)</a>
+                <br>
+                <a href="https://github.com/MadAppGang/claudish/pull/255" class="gh-pr-created-at" data-gh-pr="255">PR #255 (? &#128197;)</a>
+            </li>
+            <li class="gh-contribution" data-gh-owner="ash-project" data-gh-repo="ash_postgres">
+                <a href="https://github.com/ash-project">ash-project</a> /
+                <a href="https://github.com/ash-project/ash_postgres">ash_postgres</a>
+               (<a href="https://github.com/ash-project/ash_postgres/forks?include=active%2Carchived%2Cinactive%2Cnetwork&page=1&period=&sort_by=last_updated" class="gh-repo-forks">? &#128305;</a>,
+                <a href="https://github.com/ash-project/ash_postgres/stargazers" class="gh-repo-stars">? &#11088;</a>):
+                <br>
+                <a href="https://github.com/ash-project/ash_postgres/pull/921" class="gh-pr-created-at" data-gh-pr="921">PR #921 (? &#128197;)</a>
+                <br>
+                <a href="https://github.com/ash-project/ash_postgres/pull/848" class="gh-pr-created-at" data-gh-pr="848">PR #848 (? &#128197;)</a>
+            </li>
+            <li class="gh-contribution" data-gh-owner="renovatebot" data-gh-repo="renovate">
+                <a href="https://github.com/renovatebot">renovatebot</a> /
+                <a href="https://github.com/renovatebot/renovate">renovate</a>
+               (<a href="https://github.com/renovatebot/renovate/forks?include=active%2Carchived%2Cinactive%2Cnetwork&page=1&period=&sort_by=last_updated" class="gh-repo-forks">? &#128305;</a>,
+                <a href="https://github.com/renovatebot/renovate/stargazers" class="gh-repo-stars">? &#11088;</a>):
+                <br>
+                <a href="https://github.com/renovatebot/renovate/pull/44834" class="gh-pr-created-at" data-gh-pr="44834">PR #44834 (? &#128197;)</a>
+            </li>
             <li class="gh-contribution" data-gh-owner="orval-labs" data-gh-repo="orval">
                 <a href="https://github.com/orval-labs">orval-labs</a> /
                 <a href="https://github.com/orval-labs/orval">orval</a>
@@ -227,22 +499,6 @@
                 <a href="https://github.com/orval-labs/orval/stargazers" class="gh-repo-stars">? &#11088;</a>):
                 <br>
                 <a href="https://github.com/orval-labs/orval/pull/3739" class="gh-pr-created-at" data-gh-pr="3739">PR #3739 (? &#128197;)</a>
-            </li>
-            <li class="gh-contribution" data-gh-owner="huggingface" data-gh-repo="tokenizers">
-                <a href="https://github.com/huggingface">huggingface</a> /
-                <a href="https://github.com/huggingface/tokenizers">tokenizers</a>
-               (<a href="https://github.com/huggingface/tokenizers/forks?include=active%2Carchived%2Cinactive%2Cnetwork&page=1&period=&sort_by=last_updated" class="gh-repo-forks">? &#128305;</a>,
-                <a href="https://github.com/huggingface/tokenizers/stargazers" class="gh-repo-stars">? &#11088;</a>):
-                <br>
-                <a href="https://github.com/huggingface/tokenizers/pull/1970" class="gh-pr-created-at" data-gh-pr="1970">PR #1970 (? &#128197;)</a>
-            </li>
-            <li class="gh-contribution" data-gh-owner="mozilla" data-gh-repo="firefox-mcp">
-                <a href="https://github.com/mozilla">mozilla</a> /
-                <a href="https://github.com/mozilla/firefox-mcp">firefox-mcp</a>
-               (<a href="https://github.com/mozilla/firefox-mcp/forks?include=active%2Carchived%2Cinactive%2Cnetwork&page=1&period=&sort_by=last_updated" class="gh-repo-forks">? &#128305;</a>,
-                <a href="https://github.com/mozilla/firefox-mcp/stargazers" class="gh-repo-stars">? &#11088;</a>):
-                <br>
-                <a href="https://github.com/mozilla/firefox-mcp/pull/50" class="gh-pr-created-at" data-gh-pr="50">PR #50 (? &#128197;)</a>
             </li>
             <li class="gh-contribution" data-gh-owner="kieler" data-gh-repo="elkjs">
                 <a href="https://github.com/kieler">kieler</a> /
@@ -254,11 +510,33 @@
                 <br>
                 <a href="https://github.com/kieler/elkjs/pull/378" class="gh-pr-created-at" data-gh-pr="378">PR #378 (? &#128197;)</a>
             </li>
+            <li class="gh-contribution" data-gh-owner="mozilla" data-gh-repo="firefox-mcp">
+                <a href="https://github.com/mozilla">mozilla</a> /
+                <a href="https://github.com/mozilla/firefox-mcp">firefox-mcp</a>
+               (<a href="https://github.com/mozilla/firefox-mcp/forks?include=active%2Carchived%2Cinactive%2Cnetwork&page=1&period=&sort_by=last_updated" class="gh-repo-forks">? &#128305;</a>,
+                <a href="https://github.com/mozilla/firefox-mcp/stargazers" class="gh-repo-stars">? &#11088;</a>):
+                <br>
+                <a href="https://github.com/mozilla/firefox-mcp/pull/50" class="gh-pr-created-at" data-gh-pr="50">PR #50 (? &#128197;)</a>
+            </li>
+            <li class="gh-contribution" data-gh-owner="huggingface" data-gh-repo="tokenizers">
+                <a href="https://github.com/huggingface">huggingface</a> /
+                <a href="https://github.com/huggingface/tokenizers">tokenizers</a>
+               (<a href="https://github.com/huggingface/tokenizers/forks?include=active%2Carchived%2Cinactive%2Cnetwork&page=1&period=&sort_by=last_updated" class="gh-repo-forks">? &#128305;</a>,
+                <a href="https://github.com/huggingface/tokenizers/stargazers" class="gh-repo-stars">? &#11088;</a>):
+                <br>
+                <a href="https://github.com/huggingface/tokenizers/pull/1970" class="gh-pr-created-at" data-gh-pr="1970">PR #1970 (? &#128197;)</a>
+            </li>
             <li class="gh-contribution" data-gh-owner="vlasky" data-gh-repo="sqlite-vec">
                 <a href="https://github.com/vlasky">vlasky</a> /
                 <a href="https://github.com/vlasky/sqlite-vec">sqlite-vec</a>
                (<a href="https://github.com/vlasky/sqlite-vec/forks?include=active%2Carchived%2Cinactive%2Cnetwork&page=1&period=&sort_by=last_updated" class="gh-repo-forks">? &#128305;</a>,
                 <a href="https://github.com/vlasky/sqlite-vec/stargazers" class="gh-repo-stars">? &#11088;</a>):
+                <br>
+                <a href="https://github.com/vlasky/sqlite-vec/pull/17" class="gh-pr-created-at" data-gh-pr="17">PR #17 (? &#128197;)</a>
+                <br>
+                <a href="https://github.com/vlasky/sqlite-vec/pull/14" class="gh-pr-created-at" data-gh-pr="14">PR #14 (? &#128197;)</a>
+                <br>
+                <a href="https://github.com/vlasky/sqlite-vec/pull/12" class="gh-pr-created-at" data-gh-pr="12">PR #12 (? &#128197;)</a>
                 <br>
                 <a href="https://github.com/vlasky/sqlite-vec/pull/6" class="gh-pr-created-at" data-gh-pr="6">PR #6 (? &#128197;)</a>
             </li>
@@ -324,32 +602,32 @@
                 &#183; <a href="https://github.com/search?q=author%3AMayCXC+-owner%3AMayCXC+is%3Apr+is%3Amerged&type=pullrequests&s=updated&o=desc">closed</a>
                 <span class="nodisplay">&#183; <a id="school" href="#samples">school</a></span>
             </li>
+            <li id="samples" class="last nodisplay">
+                <h3>Writing + Code Samples:</h3>
+                <ul>
+                    <li>Cryptography:
+                        <a href="/work/CSC318.pdf">W</a> +
+                        <a href="https://gist.github.com/MayCXC/a2048a10ccb1d72b6ff59d79523b280d">C</a>
+                    </li>
+                    <li>Operating Systems:
+                        <a href="/work/CSC310.pdf">W</a> +
+                        <a href="https://github.com/MayCXC/stele/tree/master/CSC310HW1">C</a>
+                    </li>
+                    <li>Database Programming:
+                        <a href="https://docs.google.com/document/d/1noP7e8CD46nIyjDKExRo1PKAFOnqB1jbJZdbxgKuXUg/edit?usp=sharing">W</a> +
+                        <a href="https://colab.research.google.com/github/MayCXC/DIPC/blob/master/topinsulators.ipynb">C</a>       
+                    </li>
+                    <li>Algorithm Design and Analysis:
+                        <a href="/work/CSC215.pdf">W</a> +
+                        <a href="https://gist.github.com/MayCXC/24a3946371657314dd0ebd5fd952c4c5">C</a>
+                    </li>
+                    <li>Introduction to Software Development:
+                        <a href="https://docs.google.com/document/d/1YWphk9gIXiEO-COIHpBs1K6cIJRtt-eLVoAh2KTVko4/edit?usp=sharing">W</a> +
+                        <a href="https://github.com/MayCXC/WaveGame2019">C</a>
+                    </li>
+                </ul>
+            </li>
         </ul>
-        <div class="nodisplay">
-            <h3 id="samples">Writing + Code Samples:</h3>
-            <ul>
-                <li>Cryptography:
-                    <a href="/work/CSC318.pdf">W</a> +
-                    <a href="https://gist.github.com/MayCXC/a2048a10ccb1d72b6ff59d79523b280d">C</a>
-                </li>
-                <li>Operating Systems:
-                    <a href="/work/CSC310.pdf">W</a> +
-                    <a href="https://github.com/MayCXC/stele/tree/master/CSC310HW1">C</a>
-                </li>
-                <li>Database Programming:
-                    <a href="https://docs.google.com/document/d/1noP7e8CD46nIyjDKExRo1PKAFOnqB1jbJZdbxgKuXUg/edit?usp=sharing">W</a> +
-                    <a href="https://colab.research.google.com/github/MayCXC/DIPC/blob/master/topinsulators.ipynb">C</a>       
-                </li>
-                <li>Algorithm Design and Analysis:
-                    <a href="/work/CSC215.pdf">W</a> +
-                    <a href="https://gist.github.com/MayCXC/24a3946371657314dd0ebd5fd952c4c5">C</a>
-                </li>
-                <li>Introduction to Software Development:
-                    <a href="https://docs.google.com/document/d/1YWphk9gIXiEO-COIHpBs1K6cIJRtt-eLVoAh2KTVko4/edit?usp=sharing">W</a> +
-                    <a href="https://github.com/MayCXC/WaveGame2019">C</a>
-                </li>
-            </ul>
-        </div>
         <h3>Demos:</h3>
         <ul id="demos">
             <li><a href="/hype.html">&#8544;</a></li>
