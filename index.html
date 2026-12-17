@@ -5,6 +5,7 @@
         <meta name="viewport" content="initial-scale=.75">
         <link rel="icon" href="favicon.ico" type="image/x-icon">
         <link href="bb.css" rel="stylesheet">
+        <link href="https://fonts.googleapis.com/css2?family=Noto+Emoji&text=%F0%9F%94%B1%E2%AD%90%F0%9F%93%85&display=swap" rel="stylesheet">
         <script src="favicon.js"></script>
         <title>Keep your bits inside the buffer!</title>
         <script src="puke.js"></script>
@@ -229,6 +230,7 @@
                 school.parentElement.classList.remove("nodisplay");
 
                 h = hyper(document.getElementById("contributions"));
+                document.fonts?.ready.then(() => h?.resize());
             }
         </script>
         <style>
@@ -254,7 +256,7 @@
                 padding-left: 0;
                 padding-right: 0;
                 text-align: center;
-                font-family: sans-serif;
+                font-family: 'Noto Emoji', sans-serif;
                 mix-blend-mode: exclusion;
             }
             ul {
